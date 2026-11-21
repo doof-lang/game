@@ -11,6 +11,7 @@
         "native_mesh.hpp",
         "native_mesh_internal.hpp",
         "native_obj.hpp",
+        "native_render_target_stub.inc",
         "native_sound.hpp",
         "doof-game.js"
       ],

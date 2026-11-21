@@ -7,7 +7,7 @@ import {
 import { GameSurface } from "./surface"
 import { Mat3, Rotation, Transform, Vec3 } from "./transform"
 import { Image, PixelAlphaMode, PixelBytes } from "std/image"
-import { abs, cos, sin, tan } from "std/math"
+import { abs, ceil, cos, sin, tan } from "std/math"
 
 export enum CameraKind {
   Screen,
@@ -397,11 +397,48 @@ export struct Rect {
 
 export class Texture {
   private native: NativeTexture
+  // Pixels per point when the texture is drawn into as a render target.
+  private renderScale: double = 1.0
 
   pixelWidth(): int => native.pixelWidth()
   pixelHeight(): int => native.pixelHeight()
+  // Size in points as a render target: Camera.screen() spans this.
+  width(): double => double(native.pixelWidth()) / renderScale
+  height(): double => double(native.pixelHeight()) / renderScale
+  scale(): double => renderScale
+  // True for textures made with createRenderTexture, which render passes can
+  // draw into and snapshot can read.
+  isRenderTarget(): bool => native.isRenderTarget()
   nativeTextureHandle(): long => native.metalTextureHandle()
   metalTextureHandle(): long => nativeTextureHandle()
+
+  // Reads the texture back as premultiplied RGBA pixels, top row first. Only
+  // work from frames that have finished is included: read a texture after the
+  // onRender (or renderOffscreen) callback that drew it has returned.
+  snapshot(surface: GameSurface): Result<PixelBytes, string> {
+    try bytes := native.readRgba(surface.nativeCommandQueueHandle())
+    return Success { value: PixelBytes(native.pixelWidth(), native.pixelHeight(), bytes, PixelAlphaMode.Premultiplied) }
+  }
+}
+
+export enum RenderTargetKind {
+  Surface,
+  Texture,
+}
+
+// Where a render pass draws: the app's surface (the window, or the frame
+// texture of a headless app) or a render texture.
+export class RenderTarget {
+  kind: RenderTargetKind = RenderTargetKind.Surface
+  texture: Texture | none = none
+
+  static surface(): RenderTarget => RenderTarget {}
+
+  // Draw into `texture`, which must come from createRenderTexture. A depth
+  // buffer the size of the texture is attached when the pass uses depth.
+  static into(texture: Texture): RenderTarget {
+    return RenderTarget { kind: RenderTargetKind.Texture, texture: texture }
+  }
 }
 
 export class DepthTexture {
@@ -671,6 +708,7 @@ export class RenderPassDescriptor {
   blend: Blend = Blend { mode: BlendMode.Opaque }
   winding: WindingMode = .CounterClockwise
   cull: CullMode = .None
+  target: RenderTarget = RenderTarget {}
 }
 
 export class RenderPass {
@@ -693,6 +731,8 @@ export class RenderPass {
 export class Renderer {
   private gameSurface: GameSurface
   private nativeFrame: NativeRenderFrame
+  // A renderOffscreen frame: it has no window drawable to draw into.
+  private offscreen: bool = false
   private let isFinished: bool = false
 
   surface(): GameSurface => gameSurface
@@ -713,28 +753,61 @@ export class Renderer {
     return createDepthTextureForSurface(gameSurface, pixelWidth, pixelHeight)
   }
 
+  createRenderTexture(width: double, height: double, scale: double = 1.0): Result<Texture, string> {
+    return createRenderTextureForSurface(gameSurface, width, height, scale)
+  }
+
   pass(desc: RenderPassDescriptor, draw: (pass: RenderPass): none): none {
-    nativePass := nativeFrame.beginPass(
-      clearKindCode(desc.clear.kind),
-      desc.clear.colorValue.r,
-      desc.clear.colorValue.g,
-      desc.clear.colorValue.b,
-      desc.clear.colorValue.a,
-      desc.clear.depthValue,
-      depthModeCode(desc.depth.mode),
-      blendModeCode(desc.blend.mode),
-      windingModeCode(desc.winding),
-      cullModeCode(desc.cull),
-    )
+    let passSurface = gameSurface
+    let nativePass: NativeRenderPass | none = none
+    if desc.target.kind == RenderTargetKind.Texture {
+      texture := desc.target.texture else {
+        panic("RenderTarget.into needs a texture")
+      }
+      if !texture.isRenderTarget() {
+        panic("render passes can only draw into textures made with createRenderTexture")
+      }
+      passSurface = gameSurface.sizedAs(texture.pixelWidth(), texture.pixelHeight(), texture.scale())
+      nativePass = nativeFrame.beginTexturePass(
+        texture.native,
+        clearKindCode(desc.clear.kind),
+        desc.clear.colorValue.r,
+        desc.clear.colorValue.g,
+        desc.clear.colorValue.b,
+        desc.clear.colorValue.a,
+        desc.clear.depthValue,
+        depthModeCode(desc.depth.mode),
+        blendModeCode(desc.blend.mode),
+        windingModeCode(desc.winding),
+        cullModeCode(desc.cull),
+      )
+    } else {
+      if offscreen && !gameSurface.isOffscreen() {
+        panic("renderOffscreen can only draw into render textures")
+      }
+      nativePass = nativeFrame.beginPass(
+        clearKindCode(desc.clear.kind),
+        desc.clear.colorValue.r,
+        desc.clear.colorValue.g,
+        desc.clear.colorValue.b,
+        desc.clear.colorValue.a,
+        desc.clear.depthValue,
+        depthModeCode(desc.depth.mode),
+        blendModeCode(desc.blend.mode),
+        windingModeCode(desc.winding),
+        cullModeCode(desc.cull),
+      )
+    }
+    started := nativePass!
 
     renderPass := RenderPass {
-      gameSurface: gameSurface,
+      gameSurface: passSurface,
       passCamera: desc.camera,
       passBlendModeCode: blendModeCode(desc.blend.mode),
-      native: nativePass,
+      native: started,
     }
     draw(renderPass)
-    nativePass.end()
+    started.end()
   }
 
   depthPass(texture: DepthTexture, desc: RenderPassDescriptor, draw: (pass: RenderPass): none): none {
@@ -748,7 +821,7 @@ export class Renderer {
     )
 
     renderPass := RenderPass {
-      gameSurface: gameSurface,
+      gameSurface: gameSurface.sizedAs(texture.pixelWidth(), texture.pixelHeight(), 1.0),
       passCamera: desc.camera,
       passBlendModeCode: blendModeCode(desc.blend.mode),
       native: nativePass,
@@ -770,6 +843,35 @@ export function createRenderer(surface: GameSurface, nativeFrame: NativeRenderFr
   return Renderer {
     gameSurface: surface,
     nativeFrame: nativeFrame,
+  }
+}
+
+// A renderer for a frame drawn outside the display loop. Only passes into
+// render textures draw anything (or the surface of a headless app), and
+// finishing it waits for the GPU.
+export function createOffscreenRenderer(surface: GameSurface, nativeFrame: NativeRenderFrame): Renderer {
+  return Renderer {
+    gameSurface: surface,
+    nativeFrame: nativeFrame,
+    offscreen: true,
+  }
+}
+
+// A texture of `width` x `height` points at `scale` pixels per point that
+// render passes can draw into (RenderTarget.into), that draw helpers can
+// sample like any texture, and that snapshot can read back.
+export function createRenderTextureForSurface(
+  surface: GameSurface,
+  width: double,
+  height: double,
+  scale: double = 1.0,
+): Result<Texture, string> {
+  pixelScale := if scale > 0.0 then scale else 1.0
+  pixelWidth := int(ceil(width * pixelScale))
+  pixelHeight := int(ceil(height * pixelScale))
+  return case NativeTexture.createRenderTarget(pixelWidth, pixelHeight, surface.nativeDeviceHandle()) {
+    success: Success -> Success { value: Texture { native: success.value, renderScale: pixelScale } },
+    failure: Failure -> Failure { error: failure.error },
   }
 }
 

@@ -5,9 +5,31 @@ export import class NativeGameSurface from "native_game.hpp" as doof_game::Nativ
   metalDeviceHandle(): long
   metalCommandQueueHandle(): long
   metalLayerHandle(): long
+  static createOffscreen(pixelWidth: int, pixelHeight: int, scale: double): Result<NativeGameSurface, string>
+  isOffscreen(): bool
+  // Only valid when isOffscreen() is true.
+  offscreenTexture(): NativeTexture
 }
 
 export import class NativeGameEvent from "native_game.hpp" as doof_game::NativeGameEvent {
+  isolated static create(
+    kindCode: int,
+    keyCode: int,
+    mouseButtonCode: int,
+    x: double,
+    y: double,
+    deltaX: double,
+    deltaY: double,
+    panDeltaX: double,
+    panDeltaY: double,
+    scrollDeltaX: double,
+    scrollDeltaY: double,
+    pixelWidth: int,
+    pixelHeight: int,
+    magnificationDelta: double,
+    controllerSlotCode: int,
+    controllerName: string,
+  ): NativeGameEvent
   isolated kindCode(): int
   isolated keyCode(): int
   isolated mouseButtonCode(): int
@@ -27,6 +49,18 @@ export import class NativeGameEvent from "native_game.hpp" as doof_game::NativeG
 }
 
 export import class NativeInputState from "native_game.hpp" as doof_game::NativeInputState {
+  static create(): NativeInputState
+  resetFrameDeltas(): none
+  setKeyDownCode(key: int, isDown: bool): none
+  setMouseButtonDownCode(button: int, isDown: bool): none
+  setControllerConnectedCode(slot: int, name: string, isConnected: bool): none
+  setControllerButtonDownCode(slot: int, button: int, isDown: bool): none
+  setControllerAxisCode(slot: int, axis: int, value: double): none
+  setMousePosition(x: double, y: double): none
+  addMouseDelta(x: double, y: double): none
+  addPanDelta(x: double, y: double): none
+  addScrollDelta(x: double, y: double): none
+  addMagnificationDelta(delta: double): none
   isKeyDownCode(key: int): bool
   isMouseButtonDownCode(button: int): bool
   isControllerConnectedCode(slot: int): bool
@@ -72,9 +106,12 @@ export import class NativeTexture from "native_game.hpp" as doof_game::NativeTex
     pixelHeight: int,
     metalDeviceHandle: long,
   ): Result<NativeTexture, string>
+  isolated static createRenderTarget(pixelWidth: int, pixelHeight: int, metalDeviceHandle: long): Result<NativeTexture, string>
   isolated pixelWidth(): int
   isolated pixelHeight(): int
   isolated metalTextureHandle(): long
+  isolated isRenderTarget(): bool
+  readRgba(commandQueueHandle: long): Result<readonly byte[], string>
 }
 
 export import class NativeDepthTexture from "native_game.hpp" as doof_game::NativeDepthTexture {
@@ -84,11 +121,13 @@ export import class NativeDepthTexture from "native_game.hpp" as doof_game::Nati
   isolated metalTextureHandle(): long
 }
 
+export import isolated function gameEnvironmentValue(name: string): string from "native_game.hpp" as doof_game::gameEnvironmentValue
 export import isolated function intrinsicFontGzip(): readonly byte[] from "native_intrinsic_font.hpp" as doof_game::intrinsicFontGzip
 export import isolated function intrinsicFontAlpha4Gzip(): readonly byte[] from "native_intrinsic_font.hpp" as doof_game::intrinsicFontAlpha4Gzip
 
 export import class NativeRenderFrame from "native_game.hpp" as doof_game::NativeRenderFrame {
   static create(surface: NativeGameSurface): NativeRenderFrame
+  static createOffscreen(surface: NativeGameSurface): NativeRenderFrame
   beginPass(
     clearKind: int,
     clearRed: double,
@@ -103,6 +142,19 @@ export import class NativeRenderFrame from "native_game.hpp" as doof_game::Nativ
   ): NativeRenderPass
   beginDepthPass(
     depthTexture: NativeDepthTexture,
+    clearDepth: double,
+    depthMode: int,
+    blendMode: int,
+    windingMode: int,
+    cullMode: int,
+  ): NativeRenderPass
+  beginTexturePass(
+    target: NativeTexture,
+    clearKind: int,
+    clearRed: double,
+    clearGreen: double,
+    clearBlue: double,
+    clearAlpha: double,
     clearDepth: double,
     depthMode: int,
     blendMode: int,

@@ -416,6 +416,7 @@ the render callback returns.
 | `createTexture(image)` | `Result<Texture, string>` | Upload a `std/image` image. |
 | `createTextureFromPixels(pixels)` | `Result<Texture, string>` | Upload raw pixel bytes. |
 | `createDepthTexture(width, height)` | `Result<DepthTexture, string>` | Create a reusable depth texture for shadow maps and depth pre-passes. |
+| `createRenderTexture(width, height, scale)` | `Result<Texture, string>` | Create a texture passes can draw into (`RenderTarget.into`). |
 
 ### `RenderPassDescriptor`
 
@@ -430,6 +431,13 @@ Defaults: `Camera.screen()`, `Clear.disabled()`, `Depth.disabled()`,
 | `blend` | `Blend` | Pipeline blend mode for helpers. |
 | `winding` | `WindingMode` | Front-face winding. |
 | `cull` | `CullMode` | Face culling mode. |
+| `target` | `RenderTarget` | `RenderTarget.surface()` (default) or `RenderTarget.into(renderTexture)`. |
+
+Passes into a render texture report the texture's size from `pass.surface()`,
+so cameras and helpers lay out against the target. Read a render texture back
+with `app.snapshot(texture)` or `texture.snapshot(surface)`. See
+[Run headless](cookbook/headless.md) for render textures, `renderOffscreen`,
+and headless apps.
 
 `Clear` factories are `none()`, `color(color)`, `depth(depthValue)`, and
 `colorDepth(color, depthValue)`. `Depth` factories are `disabled()`,
@@ -1057,7 +1065,8 @@ Helper functions:
   generated UIKit shell.
 - iOS single-touch input is reported through the mouse/screen pointer APIs.
 - Hardware keyboard events are not exposed on iOS yet.
-- Offscreen render targets are future work.
+- Headless apps, render textures and texture readback are macOS-only for now;
+  other platforms return an error.
 
 Build and run an iOS simulator sample with:
 

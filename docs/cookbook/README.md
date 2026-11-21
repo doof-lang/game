@@ -15,6 +15,7 @@ sample that shows the same idea in a complete program.
 - [Play generated and file-backed sounds](sound.md)
 - [Load textures, OBJ, glTF, and GLB assets](assets-and-models.md)
 - [Build and run samples for macOS and iOS](build-and-platforms.md)
+- [Run headless for tests, screenshots and automation; render into textures](headless.md)
 
 ## Choosing A Render Mode
 

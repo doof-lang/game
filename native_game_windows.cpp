@@ -289,8 +289,10 @@ NativeRenderPass::~NativeRenderPass()=default; void NativeRenderPass::end(){impl
 
 struct NativeRenderFrame::Impl { std::shared_ptr<NativeGameSurface> surface; ComPtr<ID3D11Device> device; ComPtr<ID3D11DeviceContext> context; ComPtr<IDXGISwapChain> swapChain; ComPtr<ID3D11RenderTargetView> target; ComPtr<ID3D11DepthStencilView> depth; bool committed=false;
     explicit Impl(std::shared_ptr<NativeGameSurface> s):surface(std::move(s)) { if(surface){device=reinterpret_cast<ID3D11Device*>(surface->metalDeviceHandle());context=reinterpret_cast<ID3D11DeviceContext*>(surface->metalCommandQueueHandle());swapChain=reinterpret_cast<IDXGISwapChain*>(surface->metalLayerHandle());} } };
-std::shared_ptr<NativeRenderFrame> NativeRenderFrame::create(std::shared_ptr<NativeGameSurface>s){return std::shared_ptr<NativeRenderFrame>(new NativeRenderFrame(std::move(s)));}
-NativeRenderFrame::NativeRenderFrame(std::shared_ptr<NativeGameSurface>s):impl_(std::make_shared<Impl>(std::move(s))){if(!impl_->swapChain)return; ComPtr<ID3D11Texture2D>b; if(SUCCEEDED(impl_->swapChain->GetBuffer(0,IID_PPV_ARGS(&b))))impl_->device->CreateRenderTargetView(b.Get(),nullptr,&impl_->target);}
+std::shared_ptr<NativeRenderFrame> NativeRenderFrame::create(std::shared_ptr<NativeGameSurface>s){return std::shared_ptr<NativeRenderFrame>(new NativeRenderFrame(std::move(s),false));}
+// Offscreen frames are not supported on Windows yet; texture passes draw nothing.
+std::shared_ptr<NativeRenderFrame> NativeRenderFrame::createOffscreen(std::shared_ptr<NativeGameSurface>){return std::shared_ptr<NativeRenderFrame>(new NativeRenderFrame(nullptr,true));}
+NativeRenderFrame::NativeRenderFrame(std::shared_ptr<NativeGameSurface>s,bool):impl_(std::make_shared<Impl>(std::move(s))){if(!impl_->swapChain)return; ComPtr<ID3D11Texture2D>b; if(SUCCEEDED(impl_->swapChain->GetBuffer(0,IID_PPV_ARGS(&b))))impl_->device->CreateRenderTargetView(b.Get(),nullptr,&impl_->target);}
 NativeRenderFrame::~NativeRenderFrame()=default;
 std::shared_ptr<NativeRenderPass> NativeRenderFrame::beginPass(int32_t clearKind,double r,double g,double b,double a,double clearDepth,int32_t depthMode,int32_t blend,int32_t windingMode,int32_t cullMode){
     bool needsDepth=depthMode!=0||clearKind==2||clearKind==3; if(needsDepth&&!impl_->depth){auto z=NativeDepthTexture::create(impl_->surface->pixelWidth(),impl_->surface->pixelHeight(),handle(impl_->device.Get()));if(doof::is_success(z))impl_->depth=reinterpret_cast<ID3D11DepthStencilView*>(doof::success_value(z)->metalTextureHandle());}
@@ -329,5 +331,7 @@ void updateGameAppPanGesture(double x,double y){if(auto r=running()){if(!r->panG
 void endGameAppPanGesture(){if(auto r=running())r->panGestureActive=false;}
 void cancelGameAppPanGesture(){if(auto r=running())r->panGestureActive=false;}
 void cancelGameAppPanInertia(){}
+
+#include "native_render_target_stub.inc"
 
 } // namespace doof_game

@@ -2310,10 +2310,15 @@ bool NativeRenderPass::hasDepthAttachment() const {
 }
 
 std::shared_ptr<NativeRenderFrame> NativeRenderFrame::create(std::shared_ptr<NativeGameSurface> surface) {
-    return std::shared_ptr<NativeRenderFrame>(new NativeRenderFrame(std::move(surface)));
+    return std::shared_ptr<NativeRenderFrame>(new NativeRenderFrame(std::move(surface), false));
 }
 
-NativeRenderFrame::NativeRenderFrame(std::shared_ptr<NativeGameSurface> surface)
+// Offscreen frames are not supported on iOS yet; texture passes draw nothing.
+std::shared_ptr<NativeRenderFrame> NativeRenderFrame::createOffscreen(std::shared_ptr<NativeGameSurface>) {
+    return std::shared_ptr<NativeRenderFrame>(new NativeRenderFrame(nullptr, true));
+}
+
+NativeRenderFrame::NativeRenderFrame(std::shared_ptr<NativeGameSurface> surface, bool)
     : impl_(std::make_shared<Impl>(std::move(surface))) {}
 
 NativeRenderFrame::~NativeRenderFrame() = default;
@@ -2744,5 +2749,7 @@ doof::Result<void, std::string> runNativeGameApp(
     return NativeGameApp::create(title, windowed, windowWidth, windowHeight)
         ->run(continuousRendering, std::move(onEvent), std::move(onRender), std::move(drainEvents));
 }
+
+#include "native_render_target_stub.inc"
 
 }  // namespace doof_game

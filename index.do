@@ -1,4 +1,4 @@
-export { GameApp, GameAppOptions, GameWindowMode, initGameApp } from "./app"
+export { GameApp, GameAppOptions, GameWindowMode, HeadlessOptions, initGameApp } from "./app"
 export {
   CollisionAabb,
   CollisionCapsule,
@@ -153,6 +153,8 @@ export {
   Renderer,
   RenderPass,
   RenderPassDescriptor,
+  RenderTarget,
+  RenderTargetKind,
   Texture,
   WindingMode,
 } from "./render"

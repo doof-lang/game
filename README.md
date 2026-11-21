@@ -177,6 +177,27 @@ frequency slide, envelope, vibrato, duty sweep, and simple low/high-pass filter
 settings directly before calling `synthSound(config)` or
 `generateSoundSamples(config)`.
 
+### Headless Apps And Render Textures
+
+`GameWindowMode.Headless` runs an app with no window: frames render into an
+offscreen texture, time advances a fixed `frameSeconds` per frame, and input is
+injected. Use it for tests, screenshots and automation:
+
+```doof
+app := initGameApp{ title: "Test", options: GameAppOptions { windowMode: GameWindowMode.Headless } }
+app.onRender(draw)
+app.click(100.0, 80.0)
+app.step(10)!
+frame := app.capture()!          // PixelBytes of the last frame
+app.saveCapture("frame.png")!
+```
+
+An unchanged game can run headless from the command line with
+`DOOF_GAME_CAPTURE=frame.png DOOF_GAME_FRAMES=120 doof run .`. Render
+textures (`app.createRenderTexture`, `RenderTarget.into`, `app.snapshot`) also
+work in windowed apps. macOS only for now. See
+[docs/cookbook/headless.md](docs/cookbook/headless.md).
+
 ### iOS Builds
 
 Projects that depend on `std/game` can be built for iOS with Doof's existing app
@@ -225,8 +246,8 @@ will use it when they create pipelines.
 `RenderPassDescriptor` defaults to the current window surface,
 `Camera.screen()`, `Clear.disabled()`, `Depth.disabled()`, `Blend.opaque()`,
 `WindingMode.CounterClockwise`, and `CullMode.None`. Built-in 3D mesh generators use
-counter-clockwise front faces. Offscreen render targets are reserved for a later
-version.
+counter-clockwise front faces. Set `target: RenderTarget.into(texture)` to draw
+into a texture from `app.createRenderTexture(...)`; see the headless section below.
 
 ### Cameras And Matrices
 

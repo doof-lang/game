@@ -841,6 +841,9 @@ struct NativeGameSurface::Impl {
     id<MTLDevice> device = nil;
     id<MTLCommandQueue> commandQueue = nil;
     CAMetalLayer* layer = nil;
+    // Offscreen surfaces have no layer; frames render into this texture.
+    std::shared_ptr<NativeTexture> offscreenTexture;
+    double offscreenScale = 1.0;
 
     Impl(void* rawDevice, void* rawCommandQueue, void* rawLayer)
         : device((__bridge id<MTLDevice>)rawDevice),
@@ -863,6 +866,9 @@ struct NativeTexture::Impl {
     id<MTLTexture> texture = nil;
     int32_t pixelWidth = 0;
     int32_t pixelHeight = 0;
+    // Depth attachment shared by every pass that renders into this texture,
+    // created on first use.
+    id<MTLTexture> depthTexture = nil;
 
     Impl(void* rawTexture, int32_t pixelWidth, int32_t pixelHeight)
         : texture((__bridge id<MTLTexture>)rawTexture),
@@ -872,7 +878,26 @@ struct NativeTexture::Impl {
     }
 
     ~Impl() {
+        [depthTexture release];
         [texture release];
+    }
+
+    bool isRenderTarget() const {
+        return texture != nil && (texture.usage & MTLTextureUsageRenderTarget) != 0;
+    }
+
+    id<MTLTexture> depthAttachment(id<MTLDevice> device) {
+        if (depthTexture != nil || device == nil) {
+            return depthTexture;
+        }
+        MTLTextureDescriptor* descriptor = [MTLTextureDescriptor texture2DDescriptorWithPixelFormat:MTLPixelFormatDepth32Float
+                                                                                              width:static_cast<NSUInteger>(std::max(pixelWidth, 1))
+                                                                                             height:static_cast<NSUInteger>(std::max(pixelHeight, 1))
+                                                                                          mipmapped:NO];
+        descriptor.usage = MTLTextureUsageRenderTarget;
+        descriptor.storageMode = MTLStorageModePrivate;
+        depthTexture = [device newTextureWithDescriptor:descriptor];
+        return depthTexture;
     }
 };
 
@@ -931,10 +956,14 @@ struct NativeRenderFrame::Impl {
     CAMetalLayer* layer = nil;
     id<CAMetalDrawable> drawable = nil;
     id<MTLCommandBuffer> commandBuffer = nil;
+    // Set for an offscreen surface: surface passes render into this texture.
+    std::shared_ptr<NativeTexture> surfaceTarget;
+    // No drawable: commit waits for the GPU instead of presenting.
+    bool offscreen = false;
     bool committed = false;
     bool valid = false;
 
-    explicit Impl(std::shared_ptr<NativeGameSurface> surface)
+    Impl(std::shared_ptr<NativeGameSurface> surface, bool offscreenFrame)
         : surface(std::move(surface)) {
         if (!this->surface) {
             return;
@@ -943,7 +972,23 @@ struct NativeRenderFrame::Impl {
         device = (__bridge id<MTLDevice>)reinterpret_cast<void*>(this->surface->metalDeviceHandle());
         commandQueue = (__bridge id<MTLCommandQueue>)reinterpret_cast<void*>(this->surface->metalCommandQueueHandle());
         layer = (__bridge CAMetalLayer*)reinterpret_cast<void*>(this->surface->metalLayerHandle());
-        if (device == nil || commandQueue == nil || layer == nil) {
+        if (device == nil || commandQueue == nil) {
+            return;
+        }
+
+        if (offscreenFrame || this->surface->isOffscreen()) {
+            offscreen = true;
+            surfaceTarget = this->surface->offscreenTexture();
+            commandBuffer = [commandQueue commandBuffer];
+            if (commandBuffer == nil) {
+                return;
+            }
+            [commandBuffer retain];
+            valid = true;
+            return;
+        }
+
+        if (layer == nil) {
             return;
         }
 
@@ -1908,17 +1953,68 @@ NativeGameSurface::NativeGameSurface(void* device, void* commandQueue, void* lay
 NativeGameSurface::~NativeGameSurface() = default;
 
 int32_t NativeGameSurface::pixelWidth() const {
+    if (impl_->offscreenTexture) {
+        return impl_->offscreenTexture->pixelWidth();
+    }
     CGSize size = impl_->layer.drawableSize;
     return static_cast<int32_t>(size.width);
 }
 
 int32_t NativeGameSurface::pixelHeight() const {
+    if (impl_->offscreenTexture) {
+        return impl_->offscreenTexture->pixelHeight();
+    }
     CGSize size = impl_->layer.drawableSize;
     return static_cast<int32_t>(size.height);
 }
 
 double NativeGameSurface::scale() const {
+    if (impl_->offscreenTexture) {
+        return impl_->offscreenScale;
+    }
     return static_cast<double>(impl_->layer.contentsScale);
+}
+
+doof::Result<std::shared_ptr<NativeGameSurface>, std::string> NativeGameSurface::createOffscreen(
+    int32_t pixelWidth,
+    int32_t pixelHeight,
+    double scale
+) {
+    id<MTLDevice> device = MTLCreateSystemDefaultDevice();
+    if (device == nil) {
+        return doof::Failure<std::string>{"Metal device initialization failed"};
+    }
+    id<MTLCommandQueue> commandQueue = [device newCommandQueue];
+    if (commandQueue == nil) {
+        [device release];
+        return doof::Failure<std::string>{"Metal command queue initialization failed"};
+    }
+
+    auto target = NativeTexture::createRenderTarget(
+        pixelWidth,
+        pixelHeight,
+        reinterpret_cast<int64_t>((__bridge void*)device)
+    );
+    if (doof::is_failure(target)) {
+        [commandQueue release];
+        [device release];
+        return doof::Failure<std::string>{doof::failure_error(target)};
+    }
+
+    auto surface = std::make_shared<NativeGameSurface>((__bridge void*)device, (__bridge void*)commandQueue, nullptr);
+    surface->impl_->offscreenTexture = doof::success_value(target);
+    surface->impl_->offscreenScale = scale > 0.0 ? scale : 1.0;
+    [commandQueue release];
+    [device release];
+    return doof::Success<std::shared_ptr<NativeGameSurface>>{surface};
+}
+
+bool NativeGameSurface::isOffscreen() const {
+    return impl_->offscreenTexture != nullptr;
+}
+
+std::shared_ptr<NativeTexture> NativeGameSurface::offscreenTexture() const {
+    return impl_->offscreenTexture;
 }
 
 int64_t NativeGameSurface::metalDeviceHandle() const {
@@ -2199,6 +2295,105 @@ int64_t NativeTexture::metalTextureHandle() const {
     return reinterpret_cast<int64_t>((__bridge void*)impl_->texture);
 }
 
+doof::Result<std::shared_ptr<NativeTexture>, std::string> NativeTexture::createRenderTarget(
+    int32_t pixelWidth,
+    int32_t pixelHeight,
+    int64_t metalDeviceHandle
+) {
+    if (pixelWidth <= 0 || pixelHeight <= 0) {
+        return doof::Failure<std::string>{"Render texture dimensions must be positive"};
+    }
+    constexpr int32_t kMaxTextureSize = 16384;
+    if (pixelWidth > kMaxTextureSize || pixelHeight > kMaxTextureSize) {
+        return doof::Failure<std::string>{"Render texture dimensions are too large"};
+    }
+
+    id<MTLDevice> device = (__bridge id<MTLDevice>)reinterpret_cast<void*>(metalDeviceHandle);
+    if (device == nil) {
+        return doof::Failure<std::string>{"Metal device handle is invalid"};
+    }
+
+    // Same format as window drawables, so every built-in pipeline can draw into it.
+    MTLTextureDescriptor* descriptor = [MTLTextureDescriptor texture2DDescriptorWithPixelFormat:MTLPixelFormatBGRA8Unorm
+                                                                                          width:static_cast<NSUInteger>(pixelWidth)
+                                                                                         height:static_cast<NSUInteger>(pixelHeight)
+                                                                                      mipmapped:NO];
+    descriptor.usage = MTLTextureUsageRenderTarget | MTLTextureUsageShaderRead;
+    descriptor.storageMode = MTLStorageModePrivate;
+    id<MTLTexture> texture = [device newTextureWithDescriptor:descriptor];
+    if (texture == nil) {
+        return doof::Failure<std::string>{"Failed to create render texture"};
+    }
+
+    auto native = std::make_shared<NativeTexture>((__bridge void*)texture, pixelWidth, pixelHeight);
+    [texture release];
+    return doof::Success<std::shared_ptr<NativeTexture>>{native};
+}
+
+bool NativeTexture::isRenderTarget() const {
+    return impl_->isRenderTarget();
+}
+
+doof::Result<std::shared_ptr<std::vector<uint8_t>>, std::string> NativeTexture::readRgba(int64_t commandQueueHandle) const {
+    id<MTLTexture> texture = impl_->texture;
+    id<MTLCommandQueue> commandQueue = (__bridge id<MTLCommandQueue>)reinterpret_cast<void*>(commandQueueHandle);
+    if (texture == nil) {
+        return doof::Failure<std::string>{"Texture is invalid"};
+    }
+    if (commandQueue == nil) {
+        return doof::Failure<std::string>{"Metal command queue handle is invalid"};
+    }
+
+    const MTLPixelFormat format = texture.pixelFormat;
+    const bool bgra = format == MTLPixelFormatBGRA8Unorm || format == MTLPixelFormatBGRA8Unorm_sRGB;
+    const bool rgba = format == MTLPixelFormatRGBA8Unorm || format == MTLPixelFormatRGBA8Unorm_sRGB;
+    if (!bgra && !rgba) {
+        return doof::Failure<std::string>{"Only 8-bit RGBA and BGRA textures can be read back"};
+    }
+
+    const NSUInteger width = texture.width;
+    const NSUInteger height = texture.height;
+    const NSUInteger bytesPerRow = width * 4;
+    const NSUInteger length = bytesPerRow * height;
+    id<MTLBuffer> buffer = [commandQueue.device newBufferWithLength:length options:MTLResourceStorageModeShared];
+    if (buffer == nil) {
+        return doof::Failure<std::string>{"Failed to allocate readback buffer"};
+    }
+
+    id<MTLCommandBuffer> commandBuffer = [commandQueue commandBuffer];
+    id<MTLBlitCommandEncoder> blit = [commandBuffer blitCommandEncoder];
+    if (commandBuffer == nil || blit == nil) {
+        [buffer release];
+        return doof::Failure<std::string>{"Failed to encode texture readback"};
+    }
+    [blit copyFromTexture:texture
+              sourceSlice:0
+              sourceLevel:0
+             sourceOrigin:MTLOriginMake(0, 0, 0)
+               sourceSize:MTLSizeMake(width, height, 1)
+                 toBuffer:buffer
+        destinationOffset:0
+   destinationBytesPerRow:bytesPerRow
+ destinationBytesPerImage:length];
+    [blit endEncoding];
+    [commandBuffer commit];
+    [commandBuffer waitUntilCompleted];
+    if (commandBuffer.status == MTLCommandBufferStatusError) {
+        [buffer release];
+        return doof::Failure<std::string>{"Texture readback failed on the GPU"};
+    }
+
+    const uint8_t* source = static_cast<const uint8_t*>(buffer.contents);
+    auto pixels = std::make_shared<std::vector<uint8_t>>(source, source + length);
+    if (bgra) {
+        for (NSUInteger i = 0; i < length; i += 4) {
+            std::swap((*pixels)[i], (*pixels)[i + 2]);
+        }
+    }
+    [buffer release];
+    return doof::Success<std::shared_ptr<std::vector<uint8_t>>>{pixels};
+}
+
 doof::Result<std::shared_ptr<NativeDepthTexture>, std::string> NativeDepthTexture::create(
     int32_t pixelWidth,
     int32_t pixelHeight,
@@ -2286,11 +2481,15 @@ bool NativeRenderPass::hasDepthAttachment() const {
 }
 
 std::shared_ptr<NativeRenderFrame> NativeRenderFrame::create(std::shared_ptr<NativeGameSurface> surface) {
-    return std::shared_ptr<NativeRenderFrame>(new NativeRenderFrame(std::move(surface)));
+    return std::shared_ptr<NativeRenderFrame>(new NativeRenderFrame(std::move(surface), false));
 }
 
-NativeRenderFrame::NativeRenderFrame(std::shared_ptr<NativeGameSurface> surface)
-    : impl_(std::make_shared<Impl>(std::move(surface))) {}
+std::shared_ptr<NativeRenderFrame> NativeRenderFrame::createOffscreen(std::shared_ptr<NativeGameSurface> surface) {
+    return std::shared_ptr<NativeRenderFrame>(new NativeRenderFrame(std::move(surface), true));
+}
+
+NativeRenderFrame::NativeRenderFrame(std::shared_ptr<NativeGameSurface> surface, bool offscreen)
+    : impl_(std::make_shared<Impl>(std::move(surface), offscreen)) {}
 
 NativeRenderFrame::~NativeRenderFrame() = default;
 
@@ -2306,6 +2505,12 @@ std::shared_ptr<NativeRenderPass> NativeRenderFrame::beginPass(
     int32_t windingMode,
     int32_t cullMode
 ) {
+    if (impl_->surfaceTarget) {
+        return beginTexturePass(
+            impl_->surfaceTarget, clearKind, clearRed, clearGreen, clearBlue, clearAlpha,
+            clearDepth, depthMode, blendMode, windingMode, cullMode
+        );
+    }
     if (!impl_->valid || impl_->commandBuffer == nil || impl_->drawable == nil) {
         return std::shared_ptr<NativeRenderPass>(new NativeRenderPass(nullptr, nullptr, nullptr, blendMode, true, false));
     }
@@ -2420,6 +2625,74 @@ void NativeRenderFrame::commit() {
         [impl_->commandBuffer presentDrawable:impl_->drawable];
     }
     [impl_->commandBuffer commit];
+    if (impl_->offscreen) {
+        // Nothing paces an offscreen frame, so finish it before the next one.
+        [impl_->commandBuffer waitUntilCompleted];
+    }
+}
+
+std::shared_ptr<NativeRenderPass> NativeRenderFrame::beginTexturePass(
+    std::shared_ptr<NativeTexture> target,
+    int32_t clearKind,
+    double clearRed,
+    double clearGreen,
+    double clearBlue,
+    double clearAlpha,
+    double clearDepth,
+    int32_t depthMode,
+    int32_t blendMode,
+    int32_t windingMode,
+    int32_t cullMode
+) {
+    const bool needsDepthAttachment =
+        depthMode != kDepthDisabled || clearKind == kClearDepth || clearKind == kClearColorDepth;
+    if (!impl_->valid || impl_->commandBuffer == nil || !target || !target->impl_->isRenderTarget()) {
+        return std::shared_ptr<NativeRenderPass>(new NativeRenderPass(nullptr, impl_->commandBuffer, impl_->device, blendMode, true, needsDepthAttachment));
+    }
+
+    MTLRenderPassDescriptor* descriptor = [MTLRenderPassDescriptor renderPassDescriptor];
+    descriptor.colorAttachments[0].texture = target->impl_->texture;
+    descriptor.colorAttachments[0].storeAction = MTLStoreActionStore;
+    descriptor.colorAttachments[0].clearColor = MTLClearColorMake(clearRed, clearGreen, clearBlue, clearAlpha);
+    descriptor.colorAttachments[0].loadAction =
+        (clearKind == kClearColor || clearKind == kClearColorDepth) ? MTLLoadActionClear : MTLLoadActionLoad;
+
+    if (needsDepthAttachment) {
+        descriptor.depthAttachment.texture = target->impl_->depthAttachment(impl_->device);
+        descriptor.depthAttachment.storeAction = MTLStoreActionStore;
+        descriptor.depthAttachment.clearDepth = clearDepth;
+        descriptor.depthAttachment.loadAction =
+            (clearKind == kClearDepth || clearKind == kClearColorDepth) ? MTLLoadActionClear : MTLLoadActionLoad;
+    }
+
+    id<MTLRenderCommandEncoder> encoder = [impl_->commandBuffer renderCommandEncoderWithDescriptor:descriptor];
+    if (encoder == nil) {
+        return std::shared_ptr<NativeRenderPass>(new NativeRenderPass(nullptr, impl_->commandBuffer, impl_->device, blendMode, true, needsDepthAttachment));
+    }
+
+    if (needsDepthAttachment) {
+        MTLDepthStencilDescriptor* depthDescriptor = [[MTLDepthStencilDescriptor alloc] init];
+        depthDescriptor.depthCompareFunction = depthMode == kDepthDisabled ? MTLCompareFunctionAlways : MTLCompareFunctionLessEqual;
+        depthDescriptor.depthWriteEnabled = depthMode == kDepthReadWrite;
+        id<MTLDepthStencilState> depthState = [impl_->device newDepthStencilStateWithDescriptor:depthDescriptor];
+        [depthDescriptor release];
+        if (depthState != nil) {
+            [encoder setDepthStencilState:depthState];
+            [depthState release];
+        }
+    }
+
+    [encoder setFrontFacingWinding:metalWindingForMode(windingMode)];
+    [encoder setCullMode:metalCullModeForMode(cullMode)];
+
+    return std::shared_ptr<NativeRenderPass>(new NativeRenderPass(
+        (__bridge void*)encoder,
+        (__bridge void*)impl_->commandBuffer,
+        (__bridge void*)impl_->device,
+        blendMode,
+        true,
+        needsDepthAttachment
+    ));
 }
 
 NativeGameEvent::NativeGameEvent(

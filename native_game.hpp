@@ -3,11 +3,14 @@
 #include "doof_runtime.hpp"
 
 #include <cstdint>
+#include <cstdlib>
 #include <memory>
 #include <string>
 #include <vector>
 
 namespace doof_game {
+
+class NativeTexture;
 
 class NativeGameSurface {
 public:
@@ -20,6 +23,17 @@ public:
     int64_t metalDeviceHandle() const;
     int64_t metalCommandQueueHandle() const;
     int64_t metalLayerHandle() const;
+
+    // A surface with no window: frames render into an offscreen render
+    // target texture instead of a drawable. Used by headless apps.
+    static doof::Result<std::shared_ptr<NativeGameSurface>, std::string> createOffscreen(
+        int32_t pixelWidth,
+        int32_t pixelHeight,
+        double scale
+    );
+    bool isOffscreen() const;
+    // The render target an offscreen surface draws into, or null.
+    std::shared_ptr<NativeTexture> offscreenTexture() const;
 
 private:
     struct Impl;
@@ -45,14 +59,27 @@ public:
         int32_t pixelHeight,
         int64_t metalDeviceHandle
     );
+    // A texture that render passes can draw into and that can be sampled
+    // and read back. Uses the same color format as window drawables.
+    static doof::Result<std::shared_ptr<NativeTexture>, std::string> createRenderTarget(
+        int32_t pixelWidth,
+        int32_t pixelHeight,
+        int64_t metalDeviceHandle
+    );
     NativeTexture(void* texture, int32_t pixelWidth, int32_t pixelHeight);
     ~NativeTexture();
 
     int32_t pixelWidth() const;
     int32_t pixelHeight() const;
     int64_t metalTextureHandle() const;
+    bool isRenderTarget() const;
+    // Copies the texture to CPU memory as premultiplied RGBA rows, top row
+    // first. Waits for queued GPU work on `commandQueueHandle` to finish.
+    doof::Result<std::shared_ptr<std::vector<uint8_t>>, std::string> readRgba(int64_t commandQueueHandle) const;
 
 private:
+    friend class NativeRenderFrame;
+
     struct Impl;
     std::shared_ptr<Impl> impl_;
 };
@@ -99,6 +126,9 @@ private:
 class NativeRenderFrame {
 public:
     static std::shared_ptr<NativeRenderFrame> create(std::shared_ptr<NativeGameSurface> surface);
+    // A frame that never touches the window: only texture and depth passes
+    // draw anything, and committing waits for the GPU instead of presenting.
+    static std::shared_ptr<NativeRenderFrame> createOffscreen(std::shared_ptr<NativeGameSurface> surface);
     ~NativeRenderFrame();
 
     std::shared_ptr<NativeRenderPass> beginPass(
@@ -121,10 +151,23 @@ public:
         int32_t windingMode,
         int32_t cullMode
     );
+    std::shared_ptr<NativeRenderPass> beginTexturePass(
+        std::shared_ptr<NativeTexture> target,
+        int32_t clearKind,
+        double clearRed,
+        double clearGreen,
+        double clearBlue,
+        double clearAlpha,
+        double clearDepth,
+        int32_t depthMode,
+        int32_t blendMode,
+        int32_t windingMode,
+        int32_t cullMode
+    );
     void commit();
 
 private:
-    explicit NativeRenderFrame(std::shared_ptr<NativeGameSurface> surface);
+    NativeRenderFrame(std::shared_ptr<NativeGameSurface> surface, bool offscreen);
 
     struct Impl;
     std::shared_ptr<Impl> impl_;
@@ -150,6 +193,31 @@ public:
         int32_t controllerSlotCode = 0,
         const std::string& controllerName = ""
     );
+
+    static std::shared_ptr<NativeGameEvent> create(
+        int32_t kindCode,
+        int32_t keyCode,
+        int32_t mouseButtonCode,
+        double x,
+        double y,
+        double deltaX,
+        double deltaY,
+        double panDeltaX,
+        double panDeltaY,
+        double scrollDeltaX,
+        double scrollDeltaY,
+        int32_t pixelWidth,
+        int32_t pixelHeight,
+        double magnificationDelta,
+        int32_t controllerSlotCode,
+        const std::string& controllerName
+    ) {
+        return std::make_shared<NativeGameEvent>(
+            kindCode, keyCode, mouseButtonCode, x, y, deltaX, deltaY, panDeltaX, panDeltaY,
+            scrollDeltaX, scrollDeltaY, pixelWidth, pixelHeight, magnificationDelta,
+            controllerSlotCode, controllerName
+        );
+    }
 
     int32_t kindCode() const;
     int32_t keyCode() const;
@@ -191,6 +259,8 @@ class NativeInputState {
 public:
     NativeInputState();
     ~NativeInputState();
+
+    static std::shared_ptr<NativeInputState> create() { return std::make_shared<NativeInputState>(); }
 
     bool isKeyDownCode(int32_t key) const;
     bool isMouseButtonDownCode(int32_t button) const;
@@ -269,6 +339,13 @@ doof::Result<void, std::string> runNativeGameApp(
     doof::callback<void(std::shared_ptr<NativeGameSurface>, std::shared_ptr<NativeInputState>)> onRender,
     doof::callback<int32_t()> drainEvents
 );
+
+// Reads an environment variable, or "" when it is unset. Headless runs are
+// configured through DOOF_GAME_* variables.
+inline std::string gameEnvironmentValue(const std::string& name) {
+    const char* value = std::getenv(name.c_str());
+    return value != nullptr ? std::string(value) : std::string();
+}
 
 void requestGameAppWake();
 void requestGameAppRender();
