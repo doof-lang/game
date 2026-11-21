@@ -5,6 +5,9 @@ an editor, a HUD — and it is simpler to draw everything each frame than to kee
 a tree of widgets in step with the state. For a few fixed panels and buttons,
 [`UiLayer`](ui.md) is enough.
 
+Canvas draws unlit: colors, gradients and images appear exactly as given,
+whatever 3D lighting the rest of the scene uses.
+
 ## Set Up
 
 ```doof

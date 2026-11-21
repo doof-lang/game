@@ -4,6 +4,9 @@ Use `UiLayer` for panels, labels, and buttons that should keep their own
 layout and hit testing. This is useful for tools, menus, settings screens, and
 HUD overlays.
 
+UI draws unlit: panel, button and text colors appear exactly as styled, even
+when the layer's transform places it in a lit 3D scene.
+
 ## Create A Layer
 
 ```doof

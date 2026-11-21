@@ -1,4 +1,4 @@
-import { SimpleMesh, SimpleMeshBuilder, drawSimpleMesh, drawTexturedSimpleMesh } from "./mesh"
+import { SimpleMesh, SimpleMeshBuilder, SimpleMeshLighting, drawSimpleMesh, drawTexturedSimpleMesh } from "./mesh"
 import { BitmapFont, TextLayoutOptions, createTextMesh, measureText } from "./text"
 import { Color, Mat4, Point, Point3, Rect, RenderPass } from "./render"
 import { GameSurface } from "./surface"
@@ -12,7 +12,7 @@ export function drawUiPanel(
 ): none {
   bounds := panel.bounds()
   fill := quadMesh(surface, bounds, panel.style.background, panel.style.z)
-  drawSimpleMesh(pass, fill, model)
+  drawFlat(pass, fill, model)
 
   borderWidth := panel.style.borderWidth
   if borderWidth <= 0.0 {
@@ -26,10 +26,10 @@ export function drawUiPanel(
   left := Rect(bounds.x, bounds.y, borderWidth, bounds.height)
   right := Rect(bounds.x + bounds.width - borderWidth, bounds.y, borderWidth, bounds.height)
 
-  drawSimpleMesh(pass, quadMesh(surface, top, border, z), model)
-  drawSimpleMesh(pass, quadMesh(surface, bottom, border, z), model)
-  drawSimpleMesh(pass, quadMesh(surface, left, border, z), model)
-  drawSimpleMesh(pass, quadMesh(surface, right, border, z), model)
+  drawFlat(pass, quadMesh(surface, top, border, z), model)
+  drawFlat(pass, quadMesh(surface, bottom, border, z), model)
+  drawFlat(pass, quadMesh(surface, left, border, z), model)
+  drawFlat(pass, quadMesh(surface, right, border, z), model)
 }
 
 export function drawUiLabel(
@@ -64,7 +64,7 @@ export function drawUiButton(
 ): none {
   bounds := button.bounds()
   mesh := quadMesh(surface, bounds, buttonBackground(button), button.style.z)
-  drawSimpleMesh(pass, mesh, model)
+  drawFlat(pass, mesh, model)
 
   if button.text == "" {
     return
@@ -92,7 +92,7 @@ function drawUiText(
   model: Mat4,
 ): none {
   mesh := createTextMesh(surface, font, text, options)
-  drawTexturedSimpleMesh(pass, mesh, font.texture, model)
+  drawTexturedSimpleMesh{ pass: pass, mesh: mesh, texture: font.texture, model: model, lighting: unlit() }
 }
 
 function buttonBackground(button: UiButton): Color {
@@ -118,4 +118,12 @@ function quadMesh(surface: GameSurface, bounds: Rect, color: Color, z: double): 
       color,
     }
     .build(surface)
+}
+
+// UI is flat: draw with full ambient light and no directional light, so
+// panel, button and text colors appear exactly as styled.
+function unlit(): SimpleMeshLighting => SimpleMeshLighting { ambient: 1.0, directional: 0.0 }
+
+function drawFlat(pass: RenderPass, mesh: SimpleMesh, model: Mat4): none {
+  drawSimpleMesh{ pass: pass, mesh: mesh, model: model, lighting: unlit() }
 }

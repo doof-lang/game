@@ -13,7 +13,7 @@
 //   })
 
 import { Color, Point, Point3, Rect, RenderPass, Texture } from "./render"
-import { SimpleMesh, SimpleMeshBuilder, drawSimpleMesh, drawTexturedSimpleMesh } from "./mesh"
+import { SimpleMesh, SimpleMeshBuilder, SimpleMeshLighting, drawSimpleMesh, drawTexturedSimpleMesh } from "./mesh"
 import { BitmapFont, TextAlign, TextBounds, TextLayoutOptions, createTextMeshSpec, measureText } from "./text"
 import { PI, cos, sin, sqrt } from "std/math"
 
@@ -106,6 +106,8 @@ function noAction(): none {}
 // Covers any screen: the catch-all blocker at the bottom of a modal layer.
 readonly EVERYWHERE = Rect(-1000000000.0, -1000000000.0, 2000000000.0, 2000000000.0)
 
+function unlit(): SimpleMeshLighting => SimpleMeshLighting { ambient: 1.0, directional: 0.0 }
+
 // One batched mesh and the texture slot it is drawn with.
 class Batch {
   mesh: SimpleMesh
@@ -160,11 +162,7 @@ export class Canvas {
   // Draws the previous frame again without rebuilding it.
   replay(target: RenderPass): none {
     for batch of batches {
-      if batch.slot == 0 {
-        drawSimpleMesh(target, batch.mesh)
-      } else {
-        drawTexturedSimpleMesh(target, batch.mesh, textures[batch.slot - 1])
-      }
+      drawBatch(target, batch.mesh, batch.slot)
     }
   }
 
@@ -186,14 +184,20 @@ export class Canvas {
       return
     }
     mesh := builder.build(target.surface())
-    if slot == 0 {
-      drawSimpleMesh(target, mesh)
-    } else {
-      drawTexturedSimpleMesh(target, mesh, textures[slot - 1])
-    }
+    drawBatch(target, mesh, slot)
     batches.push(Batch { mesh, slot })
     builder = SimpleMeshBuilder()
     pending = 0
+  }
+
+  // Canvas is flat 2D: draw with full ambient light and no directional light,
+  // so colors and images appear exactly as given.
+  private drawBatch(target: RenderPass, mesh: SimpleMesh, batchSlot: int): none {
+    if batchSlot == 0 {
+      drawSimpleMesh{ pass: target, mesh: mesh, lighting: unlit() }
+    } else {
+      drawTexturedSimpleMesh{ pass: target, mesh: mesh, texture: textures[batchSlot - 1], lighting: unlit() }
+    }
   }
 
   private use(next: int): none {
