@@ -856,7 +856,7 @@ app.screenPointer().onReleased((point): none => {
 | `pie(center, radius, from, to, color)` | Filled wedge, angles in radians clockwise from 3 o'clock. |
 | `arc(center, radius, width, from, to, color)` | Partial ring, for meters and timers. |
 | `line`, `dashed`, `triangle`, `polygon`, `star` | Thick line, dashed line, triangle, convex polygon, five-pointed star. |
-| `image(slot, r, uv, radius, tint)` | Draw the `uv` region (0..1) of a registered texture into a (rounded) rectangle. |
+| `image(slot, r, uv, radius, tint, turns)` | Draw the `uv` region (0..1) of a registered texture into a (rounded) rectangle, turned `turns` quarter turns clockwise (1 or 3 lays a portrait picture into a landscape rectangle). |
 | `text(font, value, x, y, size, color, maxWidth, align)` | Text with its top-left at `(x, y)`, wrapped at `maxWidth` when given. |
 | `measure(font, value, size, maxWidth)` | `TextBounds` of text at that size. |
 | `lineHeight`, `paragraph`, `textClipped`, `clip` | Line height; wrapped text returning its height; one line cut with an ellipsis to fit. |

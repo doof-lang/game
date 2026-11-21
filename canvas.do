@@ -550,17 +550,17 @@ export class Canvas {
   // -------------------------------------------------------------- images
 
   // Draws the `uv` region (in 0..1 texture space) of a registered texture
-  // into a rounded rectangle. `texture` is the slot from `register`.
-  image(texture: int, r: Rect, uv: Rect, radius: double = 0.0, tint: Color = Color(1.0, 1.0, 1.0)): none {
+  // into a rounded rectangle. `texture` is the slot from `register`. `turns`
+  // turns the picture a quarter turn clockwise per step inside `r` (so a
+  // portrait image fills landscape `r` with turns 1 or 3).
+  image(texture: int, r: Rect, uv: Rect, radius: double = 0.0, tint: Color = Color(1.0, 1.0, 1.0), turns: int = 0): none {
     use(texture)
     points := outline(r, radius)
-    center := vert(Point(r.x + r.width / 2.0, r.y + r.height / 2.0), tint, Point(uv.x + uv.width / 2.0, uv.y + uv.height / 2.0))
+    center := vert(Point(r.x + r.width / 2.0, r.y + r.height / 2.0), tint, imageUv(uv, Point(0.5, 0.5), turns))
     let first = -1
     let prev = -1
     for p of points {
-      u := uv.x + (p.x - r.x) / r.width * uv.width
-      v := uv.y + (p.y - r.y) / r.height * uv.height
-      index := vert(p, tint, Point(u, v))
+      index := vert(p, tint, imageUv(uv, Point((p.x - r.x) / r.width, (p.y - r.y) / r.height), turns))
       if prev >= 0 {
         builder.triangle(center, prev, index)
       } else {
@@ -640,6 +640,29 @@ export class Canvas {
     }
     return value.substring(0, cut) + "…"
   }
+}
+
+// The texture coordinate shown at `at` (0..1 across and down the drawn
+// rectangle) when the `uv` region is drawn turned `turns` quarter turns
+// clockwise.
+export function imageUv(uv: Rect, at: Point, turns: int): Point {
+  quarter := ((turns % 4) + 4) % 4
+  s := at.x
+  t := at.y
+  // Turning the picture clockwise turns its coordinates the other way.
+  u := case quarter {
+    1 -> t,
+    2 -> 1.0 - s,
+    3 -> 1.0 - t,
+    _ -> s,
+  }
+  v := case quarter {
+    1 -> 1.0 - s,
+    2 -> 1.0 - t,
+    3 -> s,
+    _ -> t,
+  }
+  return Point(uv.x + u * uv.width, uv.y + v * uv.height)
 }
 
 // Where to put a tooltip `size` big for a pointer at `anchor`: below and to

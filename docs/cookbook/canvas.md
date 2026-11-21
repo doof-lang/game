@@ -64,6 +64,18 @@ function drawBoard(area: Rect): none {
 
 Line widths and radii inside the transform are in board pixels too.
 
+## Turned Images
+
+`image` takes a number of quarter turns clockwise, for a card turned sideways
+(tapped or exhausted) or a tile laid at an angle. The rectangle is where the
+turned picture lands, so a portrait card turned once fills a landscape
+rectangle:
+
+```doof
+card := Rect(x, y, 140.0, 100.0)   // landscape, for a 100x140 card
+canvas.image(cardArt, card, Rect(0.0, 0.0, 1.0, 1.0), 6.0, Color.white, 1)
+```
+
 ## Buttons, Dialogs And Clicks
 
 Record a click target as each control is drawn, and use `hovering` (not

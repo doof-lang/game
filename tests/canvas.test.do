@@ -1,7 +1,7 @@
 import { Assert } from "std/assert"
 import { approxEqual } from "std/math"
 
-import { Canvas, CanvasTransform, Color, Point, Rect, placeTooltip } from "../index"
+import { Canvas, CanvasTransform, Color, Point, Rect, imageUv, placeTooltip } from "../index"
 
 function assertApprox(actual: double, expected: double): none {
   Assert.isTrue(approxEqual(actual, expected), "expected ${actual} to approximately equal ${expected}")
@@ -201,4 +201,41 @@ export function testTooltipFlipsAndClamps(): none {
   flipped := placeTooltip(Point(700.0, 550.0), size, screen)
   assertApprox(flipped.x, 482.0)
   assertApprox(flipped.y, 492.0)
+}
+
+function assertUv(actual: Point, u: double, v: double): none {
+  assertApprox(actual.x, u)
+  assertApprox(actual.y, v)
+}
+
+export function testImageUvTurnsClockwise(): none {
+  whole := Rect(0.0, 0.0, 1.0, 1.0)
+  topLeft := Point(0.0, 0.0)
+  topRight := Point(1.0, 0.0)
+  // Unturned, each corner shows the same corner of the texture.
+  assertUv(imageUv(whole, topLeft, 0), 0.0, 0.0)
+  assertUv(imageUv(whole, topRight, 0), 1.0, 0.0)
+  // A quarter turn clockwise: the texture's bottom-left lands top-left, and
+  // its top-left lands top-right.
+  assertUv(imageUv(whole, topLeft, 1), 0.0, 1.0)
+  assertUv(imageUv(whole, topRight, 1), 0.0, 0.0)
+  // Half a turn is upside down.
+  assertUv(imageUv(whole, topLeft, 2), 1.0, 1.0)
+  // Three quarters is the same as a quarter turn anticlockwise.
+  assertUv(imageUv(whole, topLeft, 3), 1.0, 0.0)
+  assertUv(imageUv(whole, topLeft, -1), 1.0, 0.0)
+  assertUv(imageUv(whole, topLeft, 5), 0.0, 1.0)
+}
+
+export function testImageUvStaysInsideTheRegion(): none {
+  region := Rect(0.5, 0.25, 0.25, 0.5)
+  assertUv(imageUv(region, Point(0.5, 0.5), 1), 0.625, 0.5)
+  assertUv(imageUv(region, Point(0.0, 0.0), 1), 0.5, 0.75)
+  assertUv(imageUv(region, Point(1.0, 1.0), 1), 0.75, 0.25)
+}
+
+export function testTurnedImagesBuildWithoutAPass(): none {
+  canvas := Canvas {}
+  canvas.image(1, Rect(0.0, 0.0, 40.0, 30.0), Rect(0.0, 0.0, 1.0, 1.0), 4.0, Color.white, 1)
+  canvas.end()
 }
