@@ -224,7 +224,7 @@ identity and provisioning profile.
 renderer.pass(
   RenderPassDescriptor {
     camera: Camera.screen(),
-    clear: Clear.colorDepth(Color.black(), 1.0),
+    clear: Clear.colorDepth(Color.black, 1.0),
     depth: Depth.readWrite(),
     blend: Blend.opaque(),
     winding: .CounterClockwise,
@@ -288,7 +288,7 @@ mesh := builder.build(app.surface)
 renderer.pass(
   RenderPassDescriptor {
     camera: Camera.perspective(1.0471975512, 0.1, 100.0),
-    clear: Clear.colorDepth(Color.black(), 1.0),
+    clear: Clear.colorDepth(Color.black, 1.0),
     depth: Depth.readWrite(),
     blend: Blend.opaque(),
   },
@@ -519,7 +519,7 @@ tree.moveWorldBy(Vec3.xyz(0.0, 1.0, 0.0))
 
 renderer.pass(
   RenderPassDescriptor {
-    clear: Clear.colorDepth(Color.black(), 1.0),
+    clear: Clear.colorDepth(Color.black, 1.0),
     blend: Blend.alpha(),
   },
   (pass): none => {

@@ -113,7 +113,7 @@ renderer.pass(
   RenderPassDescriptor {
     target: RenderTarget.into(target),
     camera: Camera.screen(),               // spans the texture, not the window
-    clear: Clear.colorDepth(Color.black(), 1.0),
+    clear: Clear.colorDepth(Color.black, 1.0),
     depth: Depth.readWrite(),               // a matching depth buffer is attached
   },
   (pass): none => drawScene(pass),
