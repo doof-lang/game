@@ -870,6 +870,8 @@ app.screenPointer().onReleased((point): none => {
 | `lineHeight`, `paragraph`, `textClipped`, `clip` | Line height; wrapped text returning its height; one line cut with an ellipsis to fit. |
 | `push(transform)` / `pop()` | Draw through a `CanvasTransform` (nested inside the current one). |
 | `transform()`, `toCanvas(point)`, `toScreen(rect)` | The current transform; map the pointer into canvas space; map a rect to screen space. |
+| `pushClip(r)` / `popClip()` | Clip drawing, click targets and `hovering` to `r` (canvas space), nested inside the current clip. |
+| `clipRect()` | The clip in effect in screen space, or `none`. |
 | `onClick(r, action)` | Make `r` clickable. Later targets are on top. |
 | `blockClicks(r)` | Swallow clicks over `r` so targets drawn earlier under it can't be reached. |
 | `modal()` | Start a modal layer (dialog, menu) over everything drawn so far: targets under it are dropped and unhandled clicks are swallowed. |
@@ -891,6 +893,9 @@ fits a `size`-sized space (a board image, say) into `bounds`, letterboxed and
 centred; draw the board inside `push(fit)` / `pop()` in its own pixel
 coordinates, and use `toCanvas(pointer)` to find what the pointer is over.
 `compose`, `apply`, `applyRect` and `invert` combine and apply transforms.
+
+`intersectRects(a, b)` returns the overlap of two rects (zero-sized when they
+don't overlap).
 
 `placeTooltip(anchor, size, bounds)` returns where to draw a tooltip near the
 pointer: below and to the right, flipped left at the right edge, and kept inside

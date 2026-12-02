@@ -333,3 +333,34 @@ export function testWindowedAppRejectsHeadlessCalls(): none {
     f: Failure -> Assert.isTrue(f.error.contains("render texture")),
   }
 }
+
+export function testCanvasClipCutsShapesToTheClipRect(): none {
+  app := headlessApp(64, 48, 2.0)
+  canvas := Canvas {}
+  app.onRender((renderer): none => {
+    renderer.pass(RenderPassDescriptor { camera: Camera.screen(), clear: Clear.color(Color(0.0, 0.0, 0.0)) }, (pass): none => {
+      canvas.begin(pass)
+      canvas.pushClip(Rect(8.0, 8.0, 16.0, 16.0))
+      // Covers the whole surface but only the clip shows.
+      canvas.rect(Rect(0.0, 0.0, 64.0, 48.0), Color(0.0, 1.0, 0.0))
+      // A gradient crossing the clip edge keeps its colors where it shows.
+      canvas.gradientH(Rect(16.0, 0.0, 32.0, 48.0), Color(1.0, 0.0, 0.0), Color(0.0, 0.0, 1.0))
+      canvas.popClip()
+      canvas.rect(Rect(40.0, 30.0, 8.0, 8.0), Color(1.0, 1.0, 1.0))
+      canvas.end()
+    })
+  })
+  app.step()!
+
+  pixels := app.capture()!
+  // Clip is (16..48) in pixels at scale 2.
+  assertPixel(pixels, 20, 20, 0, 255, 0)
+  assertPixel(pixels, 14, 20, 0, 0, 0)
+  assertPixel(pixels, 20, 50, 0, 0, 0)
+  // The gradient keeps its colors where it shows: mostly red near its left edge.
+  edge := pixelAt(pixels, 41, 40)
+  Assert.isTrue(edge.g < 10 && edge.r > 150 && edge.b > 10 && edge.b < 90, "gradient pixel is (${edge.r}, ${edge.g}, ${edge.b})")
+  assertPixel(pixels, 50, 40, 0, 0, 0)
+  // Drawing after popClip is not clipped.
+  assertPixel(pixels, 88, 68, 255, 255, 255)
+}

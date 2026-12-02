@@ -150,6 +150,24 @@ app.gestures().onPan((g): none => scrollLog(g.point, stepper.swipe(g.deltaY, app
 For a log anchored at the bottom, where the offset counts rows back from the
 newest, subtract the rows instead.
 
+Clip the rows to the list so a row that only partly fits is cut at the edge instead
+of spilling over what's around it. Click targets and `hovering` are clipped
+too, so the hidden part of a row can't be clicked:
+
+```doof
+canvas.pushClip(logRect)
+for i of 0..<visibleRows + 1 {
+  row := Rect(logRect.x, logRect.y + double(i) * ROW, logRect.width, ROW)
+  canvas.text(body, log[logScroll + i], row.x + 8.0, row.y + 4.0, 14.0, Color.white)
+  canvas.onClick(row, (): none => select(logScroll + i))
+}
+canvas.popClip()
+```
+
+Clips nest (each is cut to the one outside it) and follow `push` transforms.
+They are axis-aligned rectangles: shapes are cut on the CPU as they are
+built, so clipping works the same on every backend.
+
 ## Meters And Timers
 
 ```doof

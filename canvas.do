@@ -108,6 +108,72 @@ readonly EVERYWHERE = Rect(-1000000000.0, -1000000000.0, 2000000000.0, 200000000
 
 function unlit(): SimpleMeshLighting => SimpleMeshLighting { ambient: 1.0, directional: 0.0 }
 
+// A vertex in screen space, held back while a clip is in effect so its
+// triangles can be cut to the clip rectangle before reaching the mesh.
+struct ClipVertex {
+  readonly p: Point
+  readonly color: Color
+  readonly uv: Point
+}
+
+function lerpVertex(a: ClipVertex, b: ClipVertex, t: double): ClipVertex {
+  return ClipVertex(
+    Point(a.p.x + (b.p.x - a.p.x) * t, a.p.y + (b.p.y - a.p.y) * t),
+    a.color.mix(b.color, t),
+    Point(a.uv.x + (b.uv.x - a.uv.x) * t, a.uv.y + (b.uv.y - a.uv.y) * t),
+  )
+}
+
+// How far `v` is inside one edge of a clip rectangle (negative: outside).
+// Edges: 0 left, 1 right, 2 top, 3 bottom; `at` is the edge's coordinate.
+function insideBy(v: ClipVertex, edge: int, at: double): double {
+  return case edge {
+    0 -> v.p.x - at,
+    1 -> at - v.p.x,
+    2 -> v.p.y - at,
+    _ -> at - v.p.y,
+  }
+}
+
+// One Sutherland–Hodgman pass: the part of convex `poly` inside one edge.
+function clipEdge(poly: ClipVertex[], edge: int, at: double): ClipVertex[] {
+  let out: ClipVertex[] = []
+  if poly.length == 0 {
+    return out
+  }
+  let prev = poly[poly.length - 1]
+  let prevIn = insideBy(prev, edge, at)
+  for v of poly {
+    now := insideBy(v, edge, at)
+    if (now >= 0.0) != (prevIn >= 0.0) {
+      out.push(lerpVertex(prev, v, prevIn / (prevIn - now)))
+    }
+    if now >= 0.0 {
+      out.push(v)
+    }
+    prev = v
+    prevIn = now
+  }
+  return out
+}
+
+// The part of convex `poly` inside `box`, as a convex polygon (possibly empty).
+function clipToRect(poly: ClipVertex[], box: Rect): ClipVertex[] {
+  let out = clipEdge(poly, 0, box.x)
+  out = clipEdge(out, 1, box.x + box.width)
+  out = clipEdge(out, 2, box.y)
+  return clipEdge(out, 3, box.y + box.height)
+}
+
+// The overlap of two rectangles; zero-sized when they don't overlap.
+export function intersectRects(a: Rect, b: Rect): Rect {
+  x0 := if a.x > b.x then a.x else b.x
+  y0 := if a.y > b.y then a.y else b.y
+  x1 := if a.x + a.width < b.x + b.width then a.x + a.width else b.x + b.width
+  y1 := if a.y + a.height < b.y + b.height then a.y + a.height else b.y + b.height
+  return Rect(x0, y0, if x1 > x0 then x1 - x0 else 0.0, if y1 > y0 then y1 - y0 else 0.0)
+}
+
 // One batched mesh and the texture slot it is drawn with.
 class Batch {
   mesh: SimpleMesh
@@ -125,6 +191,13 @@ export class Canvas {
   private let batches: Batch[] = []
   private let current: CanvasTransform = CanvasTransform.identity
   private let saved: CanvasTransform[] = []
+  // Clip rectangles in screen space, innermost last (each already cut to the
+  // one before it). Empty when nothing is clipped.
+  private let clips: Rect[] = []
+  // While clipping: the current shape's vertices, and the mesh index each
+  // was emitted at (-1 until a triangle that needs it unclipped is drawn).
+  private let held: ClipVertex[] = []
+  private let emitted: int[] = []
   // Click targets of the frame being drawn, and of the last finished frame.
   private let building: HitTarget[] = []
   private let hits: HitTarget[] = []
@@ -154,6 +227,7 @@ export class Canvas {
     batches = []
     current = CanvasTransform.identity
     saved = []
+    clips = []
     building = []
     recorded = 0
     modalAt = -1
@@ -169,6 +243,9 @@ export class Canvas {
   end(): none {
     flush()
     pass = none
+    clips = []
+    held = []
+    emitted = []
     hits = building
     building = []
     lastModalAt = modalAt
@@ -200,18 +277,96 @@ export class Canvas {
     }
   }
 
+  // Starts a shape drawn with texture `next`. Every shape calls this first.
   private use(next: int): none {
     if next != slot {
       flush()
       slot = next
     }
+    if held.length > 0 {
+      held = []
+      emitted = []
+    }
   }
 
+  // Adds a vertex of the current shape and returns its index for `tri`.
   private vert(p: Point, color: Color, uv: Point = Point(0.0, 0.0)): int {
-    pending += 1
     q := current.apply(p)
+    if clips.length > 0 {
+      held.push(ClipVertex(q, color, uv))
+      emitted.push(-1)
+      return held.length - 1
+    }
+    pending += 1
     return builder.vertex(Point3(q.x, q.y, 0.0), color, uv)
   }
+
+  private put(v: ClipVertex): int {
+    pending += 1
+    return builder.vertex(Point3(v.p.x, v.p.y, 0.0), v.color, v.uv)
+  }
+
+  private emit(i: int): int {
+    if emitted[i] < 0 {
+      emitted[i] = put(held[i])
+    }
+    return emitted[i]
+  }
+
+  // Adds a triangle of the current shape, cut to the clip rectangle.
+  private tri(a: int, b: int, c: int): none {
+    if clips.length == 0 {
+      builder.triangle(a, b, c)
+      return
+    }
+    box := clips[clips.length - 1]
+    va := held[a]
+    vb := held[b]
+    vc := held[c]
+    if box.contains(va.p) && box.contains(vb.p) && box.contains(vc.p) {
+      builder.triangle(emit(a), emit(b), emit(c))
+      return
+    }
+    poly := clipToRect([va, vb, vc], box)
+    if poly.length < 3 {
+      return
+    }
+    first := put(poly[0])
+    let prev = put(poly[1])
+    for i of 2..<poly.length {
+      next := put(poly[i])
+      builder.triangle(first, prev, next)
+      prev = next
+    }
+  }
+
+  // ------------------------------------------------------------ clipping
+
+  // Clips everything drawn until the matching `popClip` to `r` (in canvas
+  // space), inside any clip already in effect. Click targets recorded in the
+  // meantime are clipped too, and `hovering` is false outside it. Use it for
+  // scrolling lists and panels whose contents overflow.
+  pushClip(r: Rect): none {
+    box := current.applyRect(r)
+    clips.push(if clips.length > 0 then intersectRects(clips[clips.length - 1], box) else box)
+  }
+
+  popClip(): none {
+    if clips.length > 0 {
+      _ := clips.pop()!
+    }
+  }
+
+  // The clip in effect, in screen space, or none when nothing is clipped.
+  clipRect(): Rect | none {
+    if clips.length == 0 {
+      return none
+    }
+    return clips[clips.length - 1]
+  }
+
+  // `r` (in screen space) cut to the clip in effect.
+  private clipped(r: Rect): Rect => if clips.length > 0 then intersectRects(clips[clips.length - 1], r) else r
 
   // --------------------------------------------------------- hit testing
 
@@ -220,14 +375,20 @@ export class Canvas {
   // record a target as its control is drawn. Targets take effect when the
   // frame ends and stay until the next one does.
   onClick(r: Rect, action: (): none): none {
-    building.push(HitTarget { rect: current.applyRect(r), action })
+    target := clipped(current.applyRect(r))
+    if target.width > 0.0 && target.height > 0.0 {
+      building.push(HitTarget { rect: target, action })
+    }
     recorded += 1
   }
 
   // Swallows clicks over `r` without acting, so targets drawn earlier can't be
   // reached through it.
   blockClicks(r: Rect): none {
-    building.push(HitTarget { rect: current.applyRect(r), action: noAction, blocks: true })
+    target := clipped(current.applyRect(r))
+    if target.width > 0.0 && target.height > 0.0 {
+      building.push(HitTarget { rect: target, action: noAction, blocks: true })
+    }
     recorded += 1
   }
 
@@ -279,8 +440,9 @@ export class Canvas {
 
   // True when the screen point `p` is inside `r` (in canvas space) and what is
   // being drawn now is not under a modal layer: use it for hover highlights
-  // and tooltips instead of `r.contains(pointer)`.
-  hovering(r: Rect, p: Point): bool => !isUnderModal() && current.applyRect(r).contains(p)
+  // and tooltips instead of `r.contains(pointer)`. Outside the clip in effect
+  // it is false.
+  hovering(r: Rect, p: Point): bool => !isUnderModal() && clipped(current.applyRect(r)).contains(p)
 
   // ----------------------------------------------------------- transform
 
@@ -320,8 +482,8 @@ export class Canvas {
     b := vert(Point(r.x + r.width, r.y), top)
     c := vert(Point(r.x + r.width, r.y + r.height), bottom)
     d := vert(Point(r.x, r.y + r.height), bottom)
-    builder.triangle(a, b, c)
-    builder.triangle(a, c, d)
+    tri(a, b, c)
+    tri(a, c, d)
   }
 
   // Horizontal gradient.
@@ -331,8 +493,8 @@ export class Canvas {
     b := vert(Point(r.x + r.width, r.y), right)
     c := vert(Point(r.x + r.width, r.y + r.height), right)
     d := vert(Point(r.x, r.y + r.height), left)
-    builder.triangle(a, b, c)
-    builder.triangle(a, c, d)
+    tri(a, b, c)
+    tri(a, c, d)
   }
 
   round(r: Rect, radius: double, color: Color): none {
@@ -349,13 +511,13 @@ export class Canvas {
       t := if r.height > 0.0 then (p.y - r.y) / r.height else 0.0
       index := vert(p, top.mix(bottom, t))
       if prev >= 0 {
-        builder.triangle(center, prev, index)
+        tri(center, prev, index)
       } else {
         first = index
       }
       prev = index
     }
-    builder.triangle(center, prev, first)
+    tri(center, prev, first)
   }
 
   // A band between two outlines of the same rounded rectangle; `outer` grows
@@ -375,8 +537,8 @@ export class Canvas {
       a := vert(inner[i], innerColor)
       b := vert(grown[i], outerColor)
       if prevIn >= 0 {
-        builder.triangle(prevIn, prevOut, b)
-        builder.triangle(prevIn, b, a)
+        tri(prevIn, prevOut, b)
+        tri(prevIn, b, a)
       } else {
         firstIn = a
         firstOut = b
@@ -384,8 +546,8 @@ export class Canvas {
       prevIn = a
       prevOut = b
     }
-    builder.triangle(prevIn, prevOut, firstOut)
-    builder.triangle(prevIn, firstOut, firstIn)
+    tri(prevIn, prevOut, firstOut)
+    tri(prevIn, firstOut, firstIn)
   }
 
   // Border drawn inside the rectangle's edge.
@@ -440,13 +602,13 @@ export class Canvas {
     p1 := vert(Point(b.x + nx, b.y + ny), color)
     p2 := vert(Point(b.x - nx, b.y - ny), color)
     p3 := vert(Point(a.x - nx, a.y - ny), color)
-    builder.triangle(p0, p1, p2)
-    builder.triangle(p0, p2, p3)
+    tri(p0, p1, p2)
+    tri(p0, p2, p3)
   }
 
   triangle(a: Point, b: Point, c: Point, color: Color): none {
     use(0)
-    builder.triangle(vert(a, color), vert(b, color), vert(c, color))
+    tri(vert(a, color), vert(b, color), vert(c, color))
   }
 
   // A five-pointed star with its top point up.
@@ -460,13 +622,13 @@ export class Canvas {
       reach := if i % 2 == 0 then radius else radius * 0.42
       index := vert(Point(center.x + cos(angle) * reach, center.y + sin(angle) * reach), color)
       if prev >= 0 {
-        builder.triangle(hub, prev, index)
+        tri(hub, prev, index)
       } else {
         first = index
       }
       prev = index
     }
-    builder.triangle(hub, prev, first)
+    tri(hub, prev, first)
   }
 
   // A filled convex polygon (or any polygon that is star-shaped about its
@@ -480,7 +642,7 @@ export class Canvas {
     let prev = vert(points[1], color)
     for i of 2..<points.length {
       next := vert(points[i], color)
-      builder.triangle(first, prev, next)
+      tri(first, prev, next)
       prev = next
     }
   }
@@ -497,7 +659,7 @@ export class Canvas {
       angle := from + (to - from) * double(i) / double(steps)
       index := vert(Point(center.x + cos(angle) * radius, center.y + sin(angle) * radius), color)
       if prev >= 0 {
-        builder.triangle(hub, prev, index)
+        tri(hub, prev, index)
       }
       prev = index
     }
@@ -518,8 +680,8 @@ export class Canvas {
       a := vert(Point(center.x + c * inner, center.y + s * inner), color)
       b := vert(Point(center.x + c * radius, center.y + s * radius), color)
       if prevIn >= 0 {
-        builder.triangle(prevIn, prevOut, b)
-        builder.triangle(prevIn, b, a)
+        tri(prevIn, prevOut, b)
+        tri(prevIn, b, a)
       }
       prevIn = a
       prevOut = b
@@ -566,13 +728,13 @@ export class Canvas {
     for p of points {
       index := vert(p, tint, imageUv(uv, Point((p.x - r.x) / r.width, (p.y - r.y) / r.height), turns))
       if prev >= 0 {
-        builder.triangle(center, prev, index)
+        tri(center, prev, index)
       } else {
         first = index
       }
       prev = index
     }
-    builder.triangle(center, prev, first)
+    tri(center, prev, first)
   }
 
   // ---------------------------------------------------------------- text
@@ -618,7 +780,7 @@ export class Canvas {
     }
     let i = 0
     while i + 2 < spec.indices.length {
-      builder.triangle(base + spec.indices[i], base + spec.indices[i + 1], base + spec.indices[i + 2])
+      tri(base + spec.indices[i], base + spec.indices[i + 1], base + spec.indices[i + 2])
       i += 3
     }
   }

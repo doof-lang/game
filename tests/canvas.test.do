@@ -1,7 +1,7 @@
 import { Assert } from "std/assert"
 import { approxEqual } from "std/math"
 
-import { Canvas, CanvasTransform, Color, Point, Rect, imageUv, placeTooltip } from "../index"
+import { Canvas, CanvasTransform, Color, Point, Rect, imageUv, intersectRects, placeTooltip } from "../index"
 
 function assertApprox(actual: double, expected: double): none {
   Assert.isTrue(approxEqual(actual, expected), "expected ${actual} to approximately equal ${expected}")
@@ -237,5 +237,74 @@ export function testImageUvStaysInsideTheRegion(): none {
 export function testTurnedImagesBuildWithoutAPass(): none {
   canvas := Canvas {}
   canvas.image(1, Rect(0.0, 0.0, 40.0, 30.0), Rect(0.0, 0.0, 1.0, 1.0), 4.0, Color.white, 1)
+  canvas.end()
+}
+
+export function testIntersectRects(): none {
+  overlap := intersectRects(Rect(0.0, 0.0, 100.0, 50.0), Rect(60.0, 20.0, 100.0, 100.0))
+  assertApprox(overlap.x, 60.0)
+  assertApprox(overlap.y, 20.0)
+  assertApprox(overlap.width, 40.0)
+  assertApprox(overlap.height, 30.0)
+
+  apart := intersectRects(Rect(0.0, 0.0, 10.0, 10.0), Rect(20.0, 20.0, 10.0, 10.0))
+  assertApprox(apart.width, 0.0)
+  assertApprox(apart.height, 0.0)
+}
+
+export function testClipNestsInScreenSpaceAndPops(): none {
+  canvas := Canvas {}
+  Assert.isTrue(canvas.clipRect() == none)
+  canvas.push(CanvasTransform { offset: Point(100.0, 0.0), scale: 2.0 })
+  canvas.pushClip(Rect(0.0, 0.0, 50.0, 50.0))
+  canvas.pop()
+  canvas.pushClip(Rect(150.0, 50.0, 100.0, 100.0))
+  inner := canvas.clipRect()!
+  assertApprox(inner.x, 150.0)
+  assertApprox(inner.y, 50.0)
+  assertApprox(inner.width, 50.0)
+  assertApprox(inner.height, 50.0)
+  canvas.popClip()
+  outer := canvas.clipRect()!
+  assertApprox(outer.x, 100.0)
+  assertApprox(outer.width, 100.0)
+  canvas.popClip()
+  canvas.popClip()
+  Assert.isTrue(canvas.clipRect() == none)
+}
+
+export function testClickTargetsAndHoverAreClipped(): none {
+  canvas := Canvas {}
+  let clicked = ""
+  canvas.onClick(Rect(0.0, 0.0, 200.0, 200.0), (): none => { clicked = "board" })
+  canvas.pushClip(Rect(0.0, 0.0, 100.0, 100.0))
+  // A row scrolled half out of the list.
+  canvas.onClick(Rect(0.0, 80.0, 100.0, 40.0), (): none => { clicked = "row" })
+  // A row scrolled entirely out of it.
+  canvas.onClick(Rect(0.0, 140.0, 100.0, 40.0), (): none => { clicked = "hidden" })
+  Assert.isTrue(canvas.hovering(Rect(0.0, 80.0, 100.0, 40.0), Point(50.0, 90.0)))
+  Assert.isFalse(canvas.hovering(Rect(0.0, 80.0, 100.0, 40.0), Point(50.0, 110.0)))
+  canvas.popClip()
+  canvas.end()
+
+  Assert.isTrue(canvas.click(Point(50.0, 90.0)))
+  Assert.equal(clicked, "row")
+  Assert.isTrue(canvas.click(Point(50.0, 110.0)))
+  Assert.equal(clicked, "board")
+  Assert.isTrue(canvas.click(Point(50.0, 150.0)))
+  Assert.equal(clicked, "board")
+}
+
+export function testClippedShapesBuildWithoutAPass(): none {
+  canvas := Canvas {}
+  canvas.pushClip(Rect(5.0, 5.0, 20.0, 10.0))
+  canvas.round(Rect(0.0, 0.0, 50.0, 20.0), 6.0, Color.white)
+  canvas.shadow(Rect(0.0, 0.0, 50.0, 20.0), 6.0, 8.0)
+  canvas.pie(Point(10.0, 10.0), 8.0, 0.0, 3.0, Color.red)
+  canvas.rect(Rect(100.0, 100.0, 10.0, 10.0), Color.red)
+  canvas.pushClip(Rect(100.0, 100.0, 10.0, 10.0))
+  canvas.rect(Rect(0.0, 0.0, 200.0, 200.0), Color.red)
+  canvas.popClip()
+  canvas.popClip()
   canvas.end()
 }
